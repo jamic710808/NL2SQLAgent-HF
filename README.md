@@ -1,4 +1,13 @@
-# 智能数据分析助理
+---
+title: NL2SQL Agent
+emoji: 📊
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+pinned: false
+---
+
+# 智能數據分析助理
 
 基于 LangChain + FastAPI + React 构建的智能数据分析系统，接入阿里云百炼 Qwen3 模型，实现自然语言查询数据库并实时可视化展示。
 
