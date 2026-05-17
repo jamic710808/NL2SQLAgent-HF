@@ -1,86 +1,86 @@
-# 智能数据分析助理
+# 智慧數據分析助理
 
-基于 LangChain + FastAPI + React 构建的智能数据分析系统，接入阿里云百炼 Qwen3 模型，实现自然语言查询数据库并实时可视化展示。
+基於 LangChain + FastAPI + React 建構的智慧資料分析系統，連接阿里雲百煉 Qwen3 模型，實現自然語言查詢資料庫並即時視覺化展示。
 
-## 项目结构
+## 專案結構
 
 ```
 Lesson02_LLM_API_and_Data_Assistant/
-├── backend/                    # 后端服务 (FastAPI + LangChain)
-│   ├── app/
-│   │   ├── main.py            # FastAPI 入口
-│   │   └── config.py          # 配置管理
-│   ├── requirements.txt
-│   └── README.md
-├── frontend/                   # 前端应用 (React + TypeScript)
-│   ├── src/
-│   │   ├── App.tsx            # 主应用
-│   │   └── main.tsx           # 入口
-│   ├── package.json
-│   └── README.md
+├── backend/ # 後端服務 (FastAPI + LangChain)
+│ ├── app/
+│ │ ├── main.py # FastAPI 入口
+│ │ └── config.py # 設定管理
+│ ├── requirements.txt
+│ └── README.md
+├── frontend/ # 前端應用 (React + TypeScript)
+│ ├── src/
+│ │ ├── App.tsx # 主應用
+│ │ └── main.tsx # 入口
+│ ├── package.json
+│ └── README.md
 └── README.md
 ```
 
-## 快速开始
+## 快速開始
 
-### 1. 启动后端服务
+### 1. 啟動後端服務
 
-```bash
+『`bash
 cd backend
 
-# 创建虚拟环境
+# 建立虛擬環境
 python -m venv venv
-venv\Scripts\activate  # Windows
-# source venv/bin/activate  # Linux/Mac
+venv\Scripts\activate # Windows
+# source venv/bin/activate # Linux/Mac
 
-# 安装依赖
+# 安裝依賴
 pip install -r requirements.txt
 
-# 配置环境变量
+# 配置環境變數
 cp .env.example .env
-# 编辑 .env 填入 DASHSCOPE_API_KEY
+# 編輯 .env 填入 DASHSCOPE_API_KEY
 
-# 启动服务
+# 啟動服務
 uvicorn app.main:app --reload --port 8000
 ```
 
-### 2. 启动前端应用
+### 2. 啟動前端應用
 
-```bash
+『`bash
 cd frontend
 
-# 安装依赖
+# 安裝依賴
 npm install
 
-# 启动开发服务器
+# 啟動開發伺服器
 npm run dev
 ```
 
-### 3. 访问应用
+### 3. 存取應用
 
 - 前端: http://localhost:5173
-- 后端 API 文档: http://localhost:8000/docs
-- 健康检查: http://localhost:8000/health
+- 後端 API 文件: http://localhost:8000/docs
+- 健康檢查: http://localhost:8000/health
 
-## 技术栈
+## 技術堆疊
 
-| 层级 | 技术 | 说明 |
+| 層級 | 技術 | 說明 |
 |------|------|------|
-| LLM | 阿里云百炼 Qwen3 | langchain-community[tongyi] |
-| 后端框架 | FastAPI | 异步、SSE 支持 |
+| LLM | 阿里雲百煉 Qwen3 | langchain-community[tongyi] |
+| 後端框架 | FastAPI | 非同步、SSE 支援 |
 | Agent 框架 | LangChain | SQL Agent + Memory |
-| 数据库 | SQLite3 | 轻量、无需部署 |
-| 前端框架 | React 18 | Vite 构建 |
-| 状态管理 | Zustand | 轻量简洁 |
-| UI 组件 | Tailwind CSS | 现代美观 |
-| 图表库 | ECharts | 功能丰富 |
+| 資料庫 | SQLite3 | 輕量、無需部署 |
+| 前端框架 | React 18 | Vite 建置 |
+| 狀態管理 | Zustand | 輕量簡潔 |
+| UI 元件 | Tailwind CSS | 現代美觀 |
+| 圖表庫 | ECharts | 功能豐富 |
 
-## 开发阶段
+## 開發階段
 
-- [x] **Phase 1**: 搭建前后端基础框架
-- [ ] **Phase 2**: 前端 UI 开发
-- [ ] **Phase 3**: 后端接口开发
-- [ ] **Phase 4**: 前后端联调
+- [x] **Phase 1**: 建構前後端基礎框架
+- [ ] **Phase 2**: 前端 UI 開發
+- [ ] **Phase 3**: 後端介面開發
+- [ ] **Phase 4**: 前後端聯調
 
 ## License
 
