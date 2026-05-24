@@ -35,7 +35,7 @@ export interface TableData {
 }
 
 // SSE 事件类型
-export type SSEEventType = 'thinking' | 'text' | 'sql' | 'data' | 'chart' | 'error' | 'done'
+export type SSEEventType = 'thinking' | 'text' | 'sql' | 'data' | 'chart' | 'error' | 'done' | 'title'
 
 // SSE 数据响应
 export interface SSEDataResponse {
@@ -51,4 +51,36 @@ export interface ChatRequest {
 }
 
 // 视图模式
-export type ViewMode = 'chart' | 'table'
+export type ViewMode = 'chart' | 'table' | 'dashboard'
+
+// Phase 3-B：釘選圖表（Dashboard 用）
+export interface PinnedChart extends ChartConfig {
+  id: string          // 唯一 ID（pin_timestamp）
+  pinnedAt: string    // ISO timestamp
+  sql: string         // 釘選時的 SQL（方便重現）
+}
+
+// Phase 3-A：SQL 直接執行結果
+export interface ExecuteResult {
+  sql: string
+  columns: string[]
+  rows: Array<Array<string | number>>
+  row_count: number
+}
+
+// 單一 sheet / CSV 的結果
+export interface UploadSheetResult {
+  table_name: string
+  sheet_name: string
+  row_count: number
+  columns: string[]
+}
+
+// CSV / Excel 上傳結果（支援多 sheet）
+export interface UploadResult {
+  message: string
+  results: UploadSheetResult[]
+  total_tables?: number
+  total_rows?: number
+  table_names?: string[]
+}

@@ -3,32 +3,53 @@ import { ChatSidebar } from './components/ChatSidebar'
 import { ChatArea } from './components/ChatArea'
 import { ChartPanel } from './components/ChartPanel'
 
+// localStorage 記住使用者調整的欄寬
+const LS_LEFT = 'layout_left_width'
+const LS_RIGHT = 'layout_right_width'
+const loadWidth = (key: string, fallback: number) => {
+  const v = Number(localStorage.getItem(key))
+  return Number.isFinite(v) && v > 0 ? v : fallback
+}
+
+// 欄寬限制
+const LEFT_MIN = 200, LEFT_MAX = 420
+const RIGHT_MIN = 320, RIGHT_MAX = 800
+
 function App() {
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking')
-  const [chartPanelWidth, setChartPanelWidth] = useState(450) // 預設 450px 寬
-  const isDragging = useRef(false)
+  const [leftWidth, setLeftWidth] = useState(() => loadWidth(LS_LEFT, 256))
+  const [chartPanelWidth, setChartPanelWidth] = useState(() => loadWidth(LS_RIGHT, 450))
+  // 目前正在拖曳哪一側：'left' | 'right' | null
+  const dragging = useRef<'left' | 'right' | null>(null)
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    isDragging.current = true
+  const startDrag = (side: 'left' | 'right') => (e: React.MouseEvent) => {
+    dragging.current = side
     e.preventDefault()
     document.body.style.cursor = 'col-resize'
-    // 預防反白文字
     document.body.style.userSelect = 'none'
   }
 
   const handleMouseUp = useCallback(() => {
-    if (isDragging.current) {
-      isDragging.current = false
+    if (dragging.current) {
+      // 拖曳結束時存進 localStorage
+      if (dragging.current === 'left') localStorage.setItem(LS_LEFT, String(leftWidth))
+      else localStorage.setItem(LS_RIGHT, String(chartPanelWidth))
+      dragging.current = null
       document.body.style.cursor = 'default'
       document.body.style.userSelect = 'auto'
     }
-  }, [])
+  }, [leftWidth, chartPanelWidth])
 
   const handleMouseMove = useCallback((e: MouseEvent) => {
-    if (!isDragging.current) return
-    const newWidth = window.innerWidth - e.clientX
-    if (newWidth > 200 && newWidth < 800) {
-      setChartPanelWidth(newWidth)
+    if (!dragging.current) return
+    if (dragging.current === 'left') {
+      // 左欄寬度 = 滑鼠 X 座標
+      const w = e.clientX
+      if (w >= LEFT_MIN && w <= LEFT_MAX) setLeftWidth(w)
+    } else {
+      // 右欄寬度 = 視窗寬 - 滑鼠 X 座標
+      const w = window.innerWidth - e.clientX
+      if (w >= RIGHT_MIN && w <= RIGHT_MAX) setChartPanelWidth(w)
     }
   }, [])
 
@@ -63,21 +84,31 @@ function App() {
 
   return (
     <div className="h-screen flex bg-slate-900 text-white overflow-hidden">
-      {/* 左侧 - 会话管理 */}
-      <ChatSidebar />
+      {/* 左側 - 會話管理（可拉動寬度） */}
+      <div style={{ width: leftWidth, flexShrink: 0 }} className="h-full">
+        <ChatSidebar />
+      </div>
 
-      {/* 中间 - 聊天区域 */}
+      {/* 左側拖拉桿 */}
+      <div
+        className="w-1 bg-transparent hover:bg-blue-500 cursor-col-resize transition-colors z-10 flex-shrink-0"
+        onMouseDown={startDrag('left')}
+        title="拖曳調整側欄寬度"
+      />
+
+      {/* 中間 - 聊天區域（flex-1 撐滿剩餘空間） */}
       <div className="flex-1 flex flex-col h-full min-w-0 min-h-0 overflow-hidden">
         <ChatArea />
       </div>
 
-      {/* 拖拽控制杆 (Resizer) */}
+      {/* 右側拖拉桿 */}
       <div
         className="w-1 bg-transparent hover:bg-blue-500 cursor-col-resize transition-colors z-10 flex-shrink-0"
-        onMouseDown={handleMouseDown}
+        onMouseDown={startDrag('right')}
+        title="拖曳調整圖表面板寬度"
       />
 
-      {/* 右侧 - 图表面板 */}
+      {/* 右側 - 圖表面板（可拉動寬度） */}
       <div style={{ width: chartPanelWidth, flexShrink: 0 }}>
         <ChartPanel />
       </div>

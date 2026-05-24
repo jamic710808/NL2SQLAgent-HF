@@ -24,6 +24,7 @@ class SSEEventType(str, Enum):
     CHART = "chart"        # 图表配置
     ERROR = "error"        # 错误信息
     DONE = "done"          # 完成标记
+    TITLE = "title"        # 3-D：對話標題自動命名（{"title": "..."}）
 
 
 class ChatRequest(BaseModel):

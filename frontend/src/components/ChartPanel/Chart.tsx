@@ -1,7 +1,8 @@
+import { forwardRef } from 'react'
 import ReactECharts from 'echarts-for-react'
 import type { ChartConfig } from '../../types'
 
-interface ChartProps {
+export interface ChartProps {
   config: ChartConfig
 }
 
@@ -14,12 +15,10 @@ function parseValue(val: any): number {
   if (val == null) return 0
   if (typeof val === 'number') return isNaN(val) ? 0 : val
   if (Array.isArray(val)) {
-    // 若是陣列，取第一個可解析的數字
     const first = val.find((v) => typeof v === 'number' || (typeof v === 'string' && !isNaN(Number(v.replace(/,/g, '')))))
     return first != null ? parseValue(first) : 0
   }
   if (typeof val === 'string') {
-    // 移除千分位逗號後再轉型
     const cleaned = val.replace(/,/g, '').trim()
     const num = Number(cleaned)
     return isNaN(num) ? 0 : num
@@ -27,15 +26,22 @@ function parseValue(val: any): number {
   return 0
 }
 
-/**
- * 安全地取得物件上的屬性值
- */
 function getField(obj: any, field: string): any {
   if (obj == null) return undefined
   return obj[field]
 }
 
-export function Chart({ config }: ChartProps) {
+/** 千分位格式化（給 y 軸 / tooltip 用） */
+function formatThousands(value: number): string {
+  if (typeof value !== 'number' || isNaN(value)) return String(value)
+  return value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
+/**
+ * Phase 3-C：改用 forwardRef 讓父元件能拿到 ReactECharts instance，
+ * 進而呼叫 getEchartsInstance().getDataURL() 匯出 PNG。
+ */
+export const Chart = forwardRef<ReactECharts, ChartProps>(({ config }, ref) => {
   const getOption = () => {
     const { type, title, data, xField, yField } = config
 
@@ -53,6 +59,8 @@ export function Chart({ config }: ChartProps) {
         backgroundColor: 'rgba(30, 41, 59, 0.9)',
         borderColor: '#475569',
         textStyle: { color: '#e2e8f0' },
+        valueFormatter: (value: any) =>
+          typeof value === 'number' ? formatThousands(value) : String(value),
       },
       grid: {
         left: '3%',
@@ -75,7 +83,10 @@ export function Chart({ config }: ChartProps) {
           yAxis: {
             type: 'value',
             axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8' },
+            axisLabel: {
+              color: '#94a3b8',
+              formatter: (value: number) => formatThousands(value),
+            },
             splitLine: { lineStyle: { color: '#334155' } },
           },
           series: [
@@ -109,7 +120,10 @@ export function Chart({ config }: ChartProps) {
           yAxis: {
             type: 'value',
             axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8' },
+            axisLabel: {
+              color: '#94a3b8',
+              formatter: (value: number) => formatThousands(value),
+            },
             splitLine: { lineStyle: { color: '#334155' } },
           },
           series: [
@@ -163,10 +177,13 @@ export function Chart({ config }: ChartProps) {
 
   return (
     <ReactECharts
+      ref={ref}
       key={config.type}
       option={getOption()}
       style={{ height: '100%', width: '100%' }}
       theme="dark"
     />
   )
-}
+})
+
+Chart.displayName = 'Chart'

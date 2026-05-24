@@ -1,8 +1,16 @@
 """
 FastAPI 應用入口
 """
+import asyncio
 import os
 from contextlib import asynccontextmanager
+
+# 關閉 langchain verbose（避免 langchain_core 讀取舊版屬性時的 deprecation warning）
+try:
+    from langchain.globals import set_verbose
+    set_verbose(False)
+except Exception:
+    pass
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,20 +18,53 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.api import chat, session, database, settings as api_settings
-from app.db.connection import get_sql_database
+from app.db.connection import get_sql_database, migrate_settings_out_of_app_db
 
 settings = get_settings()
+
+
+async def _build_schema_index_background():
+    """
+    背景任務：應用啟動後非同步建立 schema 索引。
+
+    Phase 2-C 設計：
+    - 不阻塞主應用啟動（asyncio.create_task 非同步執行）
+    - 失敗時只 print warning，不影響服務可用性
+    - 若 API key 未設定，build_async 內部會提前退出（回傳 0）
+    """
+    try:
+        # 短暫 sleep 讓主應用完全就緒再開始 embed API 呼叫
+        await asyncio.sleep(2)
+        from app.core.schema_index import schema_index
+        db = get_sql_database()
+        count = await schema_index.build_async(db)
+        if count > 0:
+            print(f"[SchemaIndex] Background build complete: {count} tables indexed.")
+        else:
+            print("[SchemaIndex] Background build skipped (no API key or no tables).")
+    except Exception as e:
+        print(f"[SchemaIndex] Background build failed: {e}")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """應用生命週期管理"""
+    # 安全遷移：把 app_settings（含 API key）搬離 Agent 可查詢的 app.db
+    # 必須在 get_sql_database() 之前，確保 Agent 建立時 app.db 已無此表
+    try:
+        migrate_settings_out_of_app_db()
+    except Exception as e:
+        print(f"[Security Migration] 遷移失敗（不阻斷啟動）：{e}")
+
     # 啟動時：初始化資料庫
     get_sql_database()
     print("Application started, database initialized.")
-    
+
+    # Phase 2-C：背景建立 schema embedding 索引（不阻塞啟動）
+    asyncio.create_task(_build_schema_index_background())
+
     yield
-    
+
     # 關閉時：清理資源
     print("Application shutting down.")
 

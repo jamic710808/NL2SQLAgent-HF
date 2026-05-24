@@ -1,5 +1,13 @@
 import { create } from 'zustand'
-import type { Session, Message, ChartConfig, TableData, ViewMode } from '../types'
+import type { Session, Message, ChartConfig, TableData, ViewMode, PinnedChart } from '../types'
+
+export interface UploadedTable {
+  tableName: string   // 實際 SQLite 資料表名稱（例：upload_sales_2024）
+  fileName: string    // 用戶上傳的原始檔名（例：sales_2024.csv）
+  rowCount: number
+  columns: string[]
+  uploadedAt: string  // ISO timestamp
+}
 
 // 生成唯一 ID
 const generateId = () => Math.random().toString(36).substring(2, 15)
@@ -45,6 +53,17 @@ interface AppState {
   setTableData: (data: TableData | null) => void
   setViewMode: (mode: ViewMode) => void
   clearChartData: () => void
+
+  // 已上傳資料表
+  uploadedTables: UploadedTable[]
+  addUploadedTable: (table: UploadedTable) => void
+  removeUploadedTable: (tableName: string) => void
+
+  // Phase 3-B：釘選圖表（localStorage 持久化）
+  pinnedCharts: PinnedChart[]
+  pinChart: (chart: PinnedChart) => void
+  unpinChart: (id: string) => void
+  isPinned: (chartTitle: string) => boolean
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -57,6 +76,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   chartConfig: null,
   tableData: null,
   viewMode: 'chart',
+  uploadedTables: [],
+  // Phase 3-B：從 localStorage 還原釘選圖表
+  pinnedCharts: (() => {
+    try {
+      return JSON.parse(localStorage.getItem('pinned_charts') || '[]') as PinnedChart[]
+    } catch {
+      return []
+    }
+  })(),
   
   // 会话操作
   setSessions: (sessions: Session[]) => {
@@ -210,5 +238,46 @@ export const useAppStore = create<AppState>((set, get) => ({
   
   clearChartData: () => {
     set({ chartConfig: null, tableData: null })
+  },
+
+  // 已上傳資料表操作
+  addUploadedTable: (table: UploadedTable) => {
+    set((state) => ({
+      // 同名覆蓋（重複上傳同檔案）
+      uploadedTables: [
+        table,
+        ...state.uploadedTables.filter((t) => t.tableName !== table.tableName),
+      ],
+    }))
+  },
+
+  removeUploadedTable: (tableName: string) => {
+    set((state) => ({
+      uploadedTables: state.uploadedTables.filter((t) => t.tableName !== tableName),
+    }))
+  },
+
+  // Phase 3-B：釘選圖表操作（每次寫入都同步 localStorage）
+  pinChart: (chart: PinnedChart) => {
+    set((state) => {
+      // 同標題已釘選則不重複
+      if (state.pinnedCharts.some((c) => c.id === chart.id)) return {}
+      const updated = [chart, ...state.pinnedCharts]
+      localStorage.setItem('pinned_charts', JSON.stringify(updated))
+      return { pinnedCharts: updated }
+    })
+  },
+
+  unpinChart: (id: string) => {
+    set((state) => {
+      const updated = state.pinnedCharts.filter((c) => c.id !== id)
+      localStorage.setItem('pinned_charts', JSON.stringify(updated))
+      return { pinnedCharts: updated }
+    })
+  },
+
+  isPinned: (chartTitle: string) => {
+    // 用 get() 讀目前 state，避免 circular reference
+    return get().pinnedCharts.some((c) => c.title === chartTitle)
   },
 }))

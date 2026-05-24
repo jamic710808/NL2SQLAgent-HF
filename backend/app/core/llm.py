@@ -38,6 +38,7 @@ def get_llm(
         base_url=settings.base_url,
         streaming=streaming,
         temperature=temperature,
+        request_timeout=30,   # 避免 API 無回應時無限掛著
     )
 
 def get_llm_with_tools(tools: list, model: Optional[str] = None) -> BaseChatModel:
@@ -74,6 +75,20 @@ SQL_AGENT_SYSTEM_PROMPT = """你是一個專業的 SQL 資料庫分析助手。
 - 優先選擇相關列，避免 SELECT *
 - 如果查詢出錯，分析錯誤原因並重新編寫 SQL
 - **語言規範**：你必須始終使用「繁體中文（zh-TW）」與使用者對話及解釋分析結果。
+
+**SQL 識別符引號規則（重要，務必遵守）：**
+- 凡是「資料表名稱」或「欄位名稱」含有中文、空格、或特殊字元時，**必須用雙引號 " " 包起來**，否則 SQLite 會解析錯誤。
+- 純英文+底線的名稱可不加引號，但加了也不會錯。
+- 上傳的 CSV/Excel 常見中文欄位（如 營收、月份、毛利），這類查詢一定要加引號。
+
+  ✅ 正確範例：
+    SELECT "月份", SUM("營收") AS 總營收 FROM "upload_finance" GROUP BY "月份";
+    SELECT "員工姓名", "部門" FROM "員工資料" WHERE "薪資" > 30000;
+
+  ❌ 錯誤範例（會報 syntax error）：
+    SELECT 月份, SUM(營收) FROM upload_finance GROUP BY 月份;
+
+- 若執行後出現 "no such column" 或 syntax error，優先檢查是否漏加引號，補上後重試。
 
 請用繁體中文回答使用者問題，並在回答中說明你的分析思路。
 """

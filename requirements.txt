@@ -18,6 +18,16 @@ langchain-openai>=0.1.0
 sqlalchemy>=2.0.0
 psycopg2-binary>=2.9.0
 
+# SQL 安全守衛（AST 解析，阻擋敏感表存取）
+sqlglot>=25.0.0
+
+# 資料處理（CSV / Excel 上傳）
+pandas>=2.0.0
+openpyxl>=3.1.0
+
+# 檔案上傳 multipart 支援
+python-multipart>=0.0.9
+
 # SSE 支持
 sse-starlette>=1.6.0
 

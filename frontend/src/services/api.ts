@@ -65,6 +65,7 @@ export interface LLMSettings {
   base_url: string
   api_key: string
   model_name: string
+  embed_model: string   // Phase 2-C：embedding 模型名稱
 }
 
 /**
@@ -113,6 +114,36 @@ export const sessionApi = {
 /**
  * Database API
  */
+
+// 單一 sheet / CSV 的結果
+export interface UploadSheetResult {
+  table_name: string
+  sheet_name: string   // CSV 時為原始檔名；Excel 為 sheet label
+  row_count: number
+  columns: string[]
+}
+
+// 完整上傳回應（單表或多表皆相容）
+export interface UploadResult {
+  message: string
+  results: UploadSheetResult[]
+  // 向下相容欄位（單表時後端同時帶這些）
+  table_name?: string
+  row_count?: number
+  columns?: string[]
+  // 多表時的匯總
+  total_tables?: number
+  total_rows?: number
+  table_names?: string[]
+}
+
+// Phase 2-C：Schema 語意索引狀態
+export interface SchemaIndexStatus {
+  is_built: boolean
+  table_count: number
+  tables: string[]
+}
+
 export const databaseApi = {
   // 获取数据库 Schema
   getSchema: (): Promise<DatabaseSchema> => {
@@ -122,6 +153,62 @@ export const databaseApi = {
   // 获取表列表
   getTables: (): Promise<string[]> => {
     return request<string[]>('/database/tables')
+  },
+
+  // Phase 2-C：取得 schema 索引狀態
+  getSchemaIndexStatus: (): Promise<SchemaIndexStatus> => {
+    return request<SchemaIndexStatus>('/database/schema-index')
+  },
+
+  // Phase 2-C：手動觸發 schema 索引重建
+  rebuildSchemaIndex: (): Promise<{ success: boolean; table_count: number }> => {
+    return request('/database/schema-index/rebuild', { method: 'POST' })
+  },
+
+  // Phase 3-A：直接執行 SELECT SQL（編輯器重新執行用）
+  executeSQL: (sql: string): Promise<ExecuteResult> => {
+    return request<ExecuteResult>('/database/execute', {
+      method: 'POST',
+      body: JSON.stringify({ sql }),
+    })
+  },
+
+  // Phase 3-E：取得動態查詢建議
+  getSuggestions: (): Promise<{ suggestions: string[] }> => {
+    return request<{ suggestions: string[] }>('/database/suggestions')
+  },
+
+  // 匯出 Excel（帶格式的 .xlsx）— 回傳 Blob 供前端下載
+  exportExcel: async (columns: string[], rows: Array<Array<string | number>>, title: string): Promise<Blob> => {
+    const response = await fetch(`${API_BASE}/database/export-excel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ columns, rows, title }),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Excel 匯出失敗')
+    }
+    return response.blob()
+  },
+
+  // 上傳 CSV / Excel 並建立可查詢資料表
+  uploadFile: async (file: File): Promise<UploadResult> => {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    // 不設 Content-Type，讓瀏覽器自動帶 multipart boundary
+    const response = await fetch(`${API_BASE}/database/upload`, {
+      method: 'POST',
+      body: formData,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || '上傳失敗')
+    }
+
+    return response.json()
   },
 }
 
@@ -149,7 +236,7 @@ export interface ChatRequest {
 }
 
 export interface SSEEventData {
-  event: 'thinking' | 'text' | 'sql' | 'data' | 'chart' | 'error' | 'done'
+  event: 'thinking' | 'text' | 'sql' | 'data' | 'chart' | 'error' | 'done' | 'title'
   data: string | object
 }
 
@@ -168,9 +255,17 @@ export interface SSEChartPayload {
   seriesField?: string
 }
 
+// Phase 3-A：SQL 直接執行
+export interface ExecuteResult {
+  sql: string
+  columns: string[]
+  rows: Array<Array<string | number>>
+  row_count: number
+}
+
 /**
  * 创建 SSE 聊天连接
- * 
+ *
  * @param request 聊天请求
  * @returns SSE 处理器
  */
@@ -189,6 +284,7 @@ export function createChatSSE(request: ChatRequest) {
       onChart?: (config: SSEChartPayload) => void
       onError?: (error: string) => void
       onDone?: () => void
+      onTitle?: (title: string) => void  // Phase 3-D：對話標題自動命名
     }) => {
       try {
         const response = await fetch(`${API_BASE}/chat`, {
@@ -279,6 +375,7 @@ function processEvent(
     onChart?: (config: SSEChartPayload) => void
     onError?: (error: string) => void
     onDone?: () => void
+    onTitle?: (title: string) => void
   }
 ) {
   try {
@@ -312,6 +409,13 @@ function processEvent(
       case 'done':
         handlers.onDone?.()
         break
+
+      case 'title': {
+        // Phase 3-D：解析 {"title": "..."} payload
+        const titlePayload = JSON.parse(data) as { title: string }
+        handlers.onTitle?.(titlePayload.title)
+        break
+      }
 
       default:
         console.warn('Unknown SSE event:', event)

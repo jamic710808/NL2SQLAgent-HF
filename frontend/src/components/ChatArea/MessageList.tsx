@@ -1,25 +1,58 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MessageItem } from './MessageItem'
+import { databaseApi } from '../../services/api'
 import type { Message } from '../../types'
+
+// 統一公版引導題：無論有無資料、什麼模式都適用，永遠顯示在最前面
+const PUBLIC_SUGGESTIONS = [
+  '這個資料庫有哪些資料表？',
+  '查詢金額最高的前 10 筆',
+  '按月份統計數量趨勢',
+  '分析各類別的分布',
+]
 
 interface MessageListProps {
   messages: Message[]
   isStreaming: boolean
+  onSuggestionClick?: (text: string) => void  // 點擊建議直接送出
 }
 
-export function MessageList({ messages, isStreaming }: MessageListProps) {
+export function MessageList({ messages, isStreaming, onSuggestionClick }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  // 自动滚动到底部
+  // 後端依目前資料表生成的「合理」動態建議（公版以外的補充）
+  const [dynamicSuggestions, setDynamicSuggestions] = useState<string[]>([])
+
+  useEffect(() => {
+    // 只在空對話頁面才需要建議
+    if (messages.length > 0) return
+    databaseApi.getSuggestions()
+      .then((res) => {
+        if (res.suggestions && res.suggestions.length > 0) {
+          setDynamicSuggestions(res.suggestions)
+        }
+      })
+      .catch(() => {
+        // 靜默失敗，公版仍會顯示
+      })
+  }, [messages.length])
+
+  // 公版在前 + 動態在後，去重，最多 7 個
+  const suggestions = [...PUBLIC_SUGGESTIONS, ...dynamicSuggestions]
+    .filter((v, i, arr) => arr.indexOf(v) === i)
+    .slice(0, 7)
+
+  // 自動滾動到底部
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center mx-auto mb-4">
+      <div className="flex-1 flex items-center justify-center px-6">
+        {/* 固定最大寬度並水平置中，無論中間欄多寬都維持在比例中心 */}
+        <div className="w-full max-w-md flex flex-col items-center text-center">
+          <div className="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center mb-4">
             <svg
               className="w-8 h-8 text-slate-600"
               fill="none"
@@ -37,23 +70,30 @@ export function MessageList({ messages, isStreaming }: MessageListProps) {
           <h3 className="text-lg font-medium text-slate-300 mb-2">
             開始對話
           </h3>
-          <p className="text-sm text-slate-500 max-w-xs">
+          <p className="text-sm text-slate-500 max-w-xs mb-6">
             輸入您的問題，我會幫您分析數據並生成視覺化圖表
           </p>
-          <div className="mt-6 space-y-2">
-            <p className="text-xs text-slate-600">試試這些問題：</p>
+
+          {/* 引導問答 chips：公版 + 動態，整齊置中換行 */}
+          <div className="w-full space-y-2.5">
+            <p className="text-xs text-slate-600">試試這些問題</p>
             <div className="flex flex-wrap gap-2 justify-center">
-              {[
-                '查詢銷售額最高產品',
-                '按月統計訂單數量',
-                '分析各地區銷售分布',
-              ].map((q) => (
-                <span
+              {suggestions.map((q) => (
+                <button
                   key={q}
-                  className="px-3 py-1.5 bg-slate-800 text-slate-400 text-xs rounded-full"
+                  onClick={() => onSuggestionClick?.(q)}
+                  className={`
+                    px-3 py-1.5 bg-slate-800 text-slate-400 text-xs rounded-full
+                    border border-slate-700/50
+                    transition-colors duration-150
+                    ${onSuggestionClick
+                      ? 'hover:bg-slate-700 hover:text-white hover:border-slate-600 cursor-pointer'
+                      : 'cursor-default'
+                    }
+                  `}
                 >
                   {q}
-                </span>
+                </button>
               ))}
             </div>
           </div>
@@ -69,7 +109,7 @@ export function MessageList({ messages, isStreaming }: MessageListProps) {
           <MessageItem key={message.id} message={message} />
         ))}
 
-        {/* 流式加载指示器 */}
+        {/* 流式載入指示器 */}
         {isStreaming && (
           <div className="flex gap-4">
             <div className="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">

@@ -6,6 +6,15 @@ import { useAppStore } from '../store/useAppStore'
 import { api, sessionApi, type SSEDataPayload, type SSEChartPayload } from '../services/api'
 import type { ChartConfig, TableData } from '../types'
 
+// Phase 3-D：session update 用途，sessionId 在 closure 內捕捉
+const _updateTitleInBackend = async (sessionId: string, title: string) => {
+  try {
+    await sessionApi.update(sessionId, { title })
+  } catch {
+    // 非關鍵操作，失敗不影響對話
+  }
+}
+
 export function useChat() {
   const abortRef = useRef<(() => void) | null>(null)
   
@@ -15,6 +24,7 @@ export function useChat() {
     addMessage,
     updateLastMessage,
     updateLastMessageSql,
+    updateSessionTitle,
     setStreaming,
     setChartConfig,
     setTableData,
@@ -110,10 +120,18 @@ export function useChat() {
       },
       
       onError: (error) => {
-        fullText += `\n\n**错误:** ${error}`
+        fullText += `\n\n**錯誤:** ${error}`
         updateLastMessage(fullText)
       },
-      
+
+      // Phase 3-D：收到 TITLE 事件時更新側邊欄標題
+      onTitle: (title: string) => {
+        if (sessionId) {
+          updateSessionTitle(sessionId, title)
+          _updateTitleInBackend(sessionId, title)
+        }
+      },
+
       onDone: () => {
         setStreaming(false)
         abortRef.current = null
@@ -124,6 +142,7 @@ export function useChat() {
     addMessage,
     updateLastMessage,
     updateLastMessageSql,
+    updateSessionTitle,
     setStreaming,
     setChartConfig,
     setTableData,

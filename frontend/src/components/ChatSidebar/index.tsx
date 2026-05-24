@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useSession } from '../../hooks/useSession'
 import { SessionItem } from './SessionItem'
 import { SettingsModal } from '../SettingsModal'
+import { UploadPanel } from './UploadPanel'
 
 export function ChatSidebar() {
   const {
@@ -23,7 +24,7 @@ export function ChatSidebar() {
   }
 
   return (
-    <div className="w-64 h-full bg-slate-900 border-r border-slate-700/50 flex flex-col">
+    <div className="w-full h-full bg-slate-900 border-r border-slate-700/50 flex flex-col">
       {/* Logo */}
       <div className="p-4 border-b border-slate-700/50">
         <div className="flex items-center gap-3">
@@ -97,6 +98,9 @@ export function ChatSidebar() {
           </div>
         )}
       </div>
+
+      {/* 上傳資料面板 */}
+      <UploadPanel />
 
       {/* 底部信息 */}
       <div className="p-3 border-t border-slate-700/50 space-y-2">

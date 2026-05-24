@@ -5,7 +5,7 @@ import json
 import os
 from pydantic import BaseModel
 
-from app.db.connection import get_engine, app_settings_table, metadata
+from app.db.connection import get_settings_engine, app_settings_table
 from sqlalchemy import select, inspect
 
 
@@ -14,11 +14,14 @@ class LLMSettings(BaseModel):
     base_url: str
     api_key: str
     model_name: str
+    # Phase 2-C：新增 embedding 模型設定
+    # 用同一組 base_url / api_key，但走 /embeddings 端點
+    embed_model: str = "text-embedding-3-small"
 
 
 def _ensure_settings_table():
-    """確保 app_settings 表存在"""
-    engine = get_engine()
+    """確保 settings.db 內 app_settings 表存在"""
+    engine = get_settings_engine()
     insp = inspect(engine)
     if "app_settings" not in insp.get_table_names():
         app_settings_table.create(engine, checkfirst=True)
@@ -30,12 +33,13 @@ def get_llm_settings() -> LLMSettings:
         provider="OpenAI",
         base_url="https://api.openai.com/v1",
         api_key=os.getenv("OPENAI_API_KEY", ""),
-        model_name="gpt-4o-mini"
+        model_name="gpt-4o-mini",
+        embed_model="text-embedding-3-small",
     )
 
     try:
         _ensure_settings_table()
-        engine = get_engine()
+        engine = get_settings_engine()
         with engine.connect() as conn:
             result = conn.execute(
                 select(app_settings_table.c.value).where(
@@ -45,6 +49,8 @@ def get_llm_settings() -> LLMSettings:
 
             if result:
                 data = json.loads(result[0])
+                # 相容舊版（沒有 embed_model 欄位的舊資料）
+                data.setdefault("embed_model", default_settings.embed_model)
                 return LLMSettings(**data)
     except Exception as e:
         print(f"Warning: Could not read LLM settings from database: {e}")
@@ -56,11 +62,10 @@ def save_llm_settings(settings: LLMSettings) -> bool:
     """將 LLM 設定儲存到資料庫"""
     try:
         _ensure_settings_table()
-        engine = get_engine()
+        engine = get_settings_engine()
         settings_json = json.dumps(settings.model_dump(), ensure_ascii=False)
 
         with engine.begin() as conn:
-            # 嘗試更新，如果不存在則插入（upsert）
             existing = conn.execute(
                 select(app_settings_table.c.key).where(
                     app_settings_table.c.key == "llm_settings"
