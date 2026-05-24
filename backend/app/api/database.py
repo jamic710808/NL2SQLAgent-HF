@@ -360,6 +360,278 @@ async def export_excel(req: ExportExcelRequest):
     )
 
 
+# ── 追加資料到「現有資料表」（與「建立新表分析」是不同功能）─────────────────────
+#
+# 設計區分：
+# - /upload          → 建立新表 upload_xxx（整張覆蓋）。用途：帶新資料進來分析。
+# - /tables/{n}/append → 追加列到既有表（不覆蓋、不建新表）。用途：每月新增一批資料。
+#
+# 安全：系統表（app_settings / chat_ / alembic_version）一律拒絕寫入。
+
+# 不允許被追加/匯出範本的系統表
+_NON_EDITABLE_TABLES = {"app_settings", "alembic_version"}
+
+
+def _assert_editable_table(table_name: str):
+    """確認資料表可被編輯（存在、非系統表）。失敗則 raise HTTPException。"""
+    if table_name in _NON_EDITABLE_TABLES or table_name.startswith("chat_"):
+        raise HTTPException(status_code=403, detail=f"系統表「{table_name}」不允許編輯")
+    from app.db.connection import get_engine
+    from sqlalchemy import inspect as sa_inspect
+    insp = sa_inspect(get_engine())
+    if table_name not in insp.get_table_names():
+        raise HTTPException(status_code=404, detail=f"找不到資料表「{table_name}」")
+    return insp
+
+
+def _friendly_type(sa_type) -> tuple[str, str]:
+    """SQLAlchemy 型別 → (友善型別名, 格式/範例說明)"""
+    s = str(sa_type).upper()
+    if any(k in s for k in ("TIMESTAMP", "DATETIME")):
+        return "日期時間", "格式 YYYY-MM-DD HH:MM:SS，例：2026-01-31 14:30:00"
+    if "DATE" in s:
+        return "日期", "格式 YYYY-MM-DD，例：2026-01-31"
+    if "BOOL" in s:
+        return "布林", "填 true 或 false"
+    if any(k in s for k in ("INT",)):
+        return "整數", "不含小數點，例：100"
+    if any(k in s for k in ("NUMERIC", "DECIMAL", "REAL", "FLOAT", "DOUBLE")):
+        return "數字", "可含小數，例：1234.56（勿加千分位逗號）"
+    return "文字", "一般文字，例：台北"
+
+
+def _column_specs(insp, table_name: str) -> list[dict]:
+    """
+    回傳每個欄位的規格：
+    name, friendly_type, format_hint, required, is_auto
+    is_auto=True 代表由資料庫自動產生（如自增 id），上傳時不需填、會被忽略。
+    """
+    cols = insp.get_columns(table_name)
+    try:
+        pk_cols = set(insp.get_pk_constraint(table_name).get("constrained_columns") or [])
+    except Exception:
+        pk_cols = set()
+
+    specs = []
+    for c in cols:
+        name = c["name"]
+        type_str = str(c["type"]).upper()
+        is_integer_pk = (name in pk_cols) and ("INT" in type_str)
+        # 自增/有預設值的主鍵 → 視為自動產生
+        is_auto = is_integer_pk and (bool(c.get("autoincrement")) or c.get("default") is not None)
+        # 對 pandas to_sql 建的 upload_ 表，通常沒有 PK；這裡 id 名稱也保守視為自動
+        if name.lower() == "id" and is_integer_pk:
+            is_auto = True
+
+        friendly, hint = _friendly_type(c["type"])
+        required = (not c.get("nullable", True)) and (not is_auto) and (c.get("default") is None)
+        specs.append({
+            "name": name,
+            "friendly_type": friendly,
+            "format_hint": hint,
+            "required": required,
+            "is_auto": is_auto,
+        })
+    return specs
+
+
+@router.get("/tables/{table_name}/columns")
+async def get_table_columns(table_name: str):
+    """
+    回傳指定表的欄位規格（給前端顯示「上傳格式說明」用）。
+    """
+    insp = _assert_editable_table(table_name)
+    specs = _column_specs(insp, table_name)
+    fillable = [s for s in specs if not s["is_auto"]]
+    return {
+        "table": table_name,
+        "columns": specs,
+        "fillable_columns": [s["name"] for s in fillable],
+    }
+
+
+@router.get("/tables/{table_name}/template")
+async def download_table_template(table_name: str):
+    """
+    下載該表的上傳範本（.xlsx）：
+    - 「資料」工作表：第一列是欄位標題（只含需填欄位）、第二列是範例值
+    - 「欄位說明」工作表：每欄的型別、是否必填、格式範例
+    依此範本填好後，用 /tables/{name}/append 追加。
+    """
+    try:
+        import pandas as pd  # noqa: F401（確保環境有 pandas）
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, PatternFill
+    except ImportError:
+        raise HTTPException(status_code=500, detail="伺服器缺少 openpyxl / pandas")
+
+    insp = _assert_editable_table(table_name)
+    specs = _column_specs(insp, table_name)
+    fillable = [s for s in specs if not s["is_auto"]]
+    if not fillable:
+        raise HTTPException(status_code=400, detail="此表沒有可填寫的欄位")
+
+    # 範例值（依型別給合理示範）
+    def example_for(friendly: str) -> str:
+        return {
+            "日期時間": "2026-01-31 14:30:00",
+            "日期": "2026-01-31",
+            "布林": "true",
+            "整數": "100",
+            "數字": "1234.56",
+            "文字": "範例文字",
+        }.get(friendly, "範例")
+
+    wb = Workbook()
+    # Sheet 1：資料（標題 + 一列範例）
+    ws = wb.active
+    ws.title = "資料"
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    for idx, s in enumerate(fillable, start=1):
+        c = ws.cell(row=1, column=idx, value=s["name"])
+        c.font = Font(bold=True, color="FFFFFF")
+        c.alignment = Alignment(horizontal="center")
+        c.fill = header_fill
+        ws.cell(row=2, column=idx, value=example_for(s["friendly_type"]))
+        ws.column_dimensions[c.column_letter].width = max(len(s["name"]) + 4, 16)
+    ws.freeze_panes = "A2"
+
+    # Sheet 2：欄位說明
+    ws2 = wb.create_sheet("欄位說明")
+    headers = ["欄位名稱", "型別", "必填", "格式 / 範例"]
+    for idx, h in enumerate(headers, start=1):
+        c = ws2.cell(row=1, column=idx, value=h)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center")
+    for r, s in enumerate(fillable, start=2):
+        ws2.cell(row=r, column=1, value=s["name"])
+        ws2.cell(row=r, column=2, value=s["friendly_type"])
+        ws2.cell(row=r, column=3, value="必填" if s["required"] else "選填")
+        ws2.cell(row=r, column=4, value=s["format_hint"])
+    for col, w in zip("ABCD", (18, 12, 8, 44)):
+        ws2.column_dimensions[col].width = w
+    # 註記：自動欄位提示
+    auto_cols = [s["name"] for s in specs if s["is_auto"]]
+    if auto_cols:
+        note_row = len(fillable) + 3
+        ws2.cell(row=note_row, column=1,
+                 value=f"註：{', '.join(auto_cols)} 由系統自動產生，請勿填寫。")
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    safe = re.sub(r'[^a-zA-Z0-9_\-]', '_', table_name) or "table"
+    return StreamingResponse(
+        buf,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition': f'attachment; filename="{safe}_template.xlsx"'},
+    )
+
+
+@router.post("/tables/{table_name}/append")
+async def append_rows_to_table(table_name: str, file: UploadFile = File(...)):
+    """
+    把上傳檔案的列「追加」到現有資料表（不覆蓋、不建新表）。
+
+    驗證：
+    - 系統表拒絕
+    - 檔案欄位必須是該表欄位的子集（不允許未知欄位）
+    - 所有「必填」欄位都要有
+    - 自動欄位（如自增 id）若出現在檔案中會被忽略
+    - 日期 / 數字欄位會嘗試轉型，轉不動的列會回報
+    """
+    try:
+        import pandas as pd
+    except ImportError:
+        raise HTTPException(status_code=500, detail="伺服器缺少 pandas")
+
+    insp = _assert_editable_table(table_name)
+    specs = _column_specs(insp, table_name)
+    spec_by_name = {s["name"]: s for s in specs}
+    fillable_names = {s["name"] for s in specs if not s["is_auto"]}
+    required_names = {s["name"] for s in specs if s["required"]}
+
+    # 讀檔
+    filename = file.filename or "unknown"
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in _ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"不支援的格式「{ext}」，僅接受 .csv / .xlsx / .xls")
+    content = await file.read()
+    if len(content) > _MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="檔案超過 10 MB")
+
+    try:
+        if ext == ".csv":
+            df = pd.read_csv(io.BytesIO(content))
+        else:
+            df = pd.read_excel(io.BytesIO(content))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"檔案無法解析：{e}")
+
+    if df.empty:
+        raise HTTPException(status_code=400, detail="檔案沒有資料列")
+
+    # 丟掉自動欄位（如 id），避免跟資料庫自增衝突
+    auto_names = {s["name"] for s in specs if s["is_auto"]}
+    df = df[[c for c in df.columns if c not in auto_names]]
+
+    file_cols = set(df.columns)
+    # 未知欄位 → 拒絕（避免使用者用錯範本）
+    unknown = file_cols - fillable_names
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"檔案含有此表沒有的欄位：{', '.join(sorted(unknown))}。請用「下載範本」對照欄位名稱。"
+        )
+    # 缺少必填欄位
+    missing_required = required_names - file_cols
+    if missing_required:
+        raise HTTPException(
+            status_code=400,
+            detail=f"缺少必填欄位：{', '.join(sorted(missing_required))}"
+        )
+
+    # 型別轉換（日期 / 數字），記錄轉不動的欄位
+    coercion_errors = []
+    for col in df.columns:
+        ft = spec_by_name[col]["friendly_type"]
+        if ft in ("日期", "日期時間"):
+            converted = pd.to_datetime(df[col], errors="coerce")
+            bad = converted.isna() & df[col].notna()
+            if bad.any():
+                coercion_errors.append(f"「{col}」有 {int(bad.sum())} 列不是有效日期")
+            # 純日期欄位只保留日期部分（避免存進多餘的 00:00:00）
+            df[col] = converted.dt.date if ft == "日期" else converted
+        elif ft in ("整數", "數字"):
+            converted = pd.to_numeric(df[col], errors="coerce")
+            bad = converted.isna() & df[col].notna()
+            if bad.any():
+                coercion_errors.append(f"「{col}」有 {int(bad.sum())} 列不是有效數字")
+            df[col] = converted
+
+    if coercion_errors:
+        raise HTTPException(
+            status_code=400,
+            detail="格式錯誤，未寫入任何資料：" + "；".join(coercion_errors)
+        )
+
+    # 追加寫入（append，不覆蓋）
+    try:
+        from app.db.connection import get_engine, refresh_sql_database
+        engine = get_engine()
+        df.to_sql(table_name, engine, if_exists="append", index=False)
+        refresh_sql_database()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"寫入失敗：{e}")
+
+    return {
+        "table": table_name,
+        "appended_rows": len(df),
+        "message": f"成功追加 {len(df)} 列到「{table_name}」",
+    }
+
+
 # ── Phase 3-E：動態查詢建議 ────────────────────────────────────────────────
 
 # 欄位分類用的輔助判斷

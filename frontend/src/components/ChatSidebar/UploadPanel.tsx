@@ -10,10 +10,10 @@
 import { useRef, useState, DragEvent, ChangeEvent } from 'react'
 import {
   Upload, FileSpreadsheet, CheckCircle2, XCircle,
-  Loader2, ChevronDown, ChevronUp, Trash2, Layers
+  Loader2, ChevronDown, ChevronUp, Trash2, Layers, Plus, Download
 } from 'lucide-react'
 import { databaseApi } from '../../services/api'
-import type { UploadResult, UploadSheetResult } from '../../services/api'
+import type { UploadResult, UploadSheetResult, TableColumnSpec } from '../../services/api'
 
 // ── localStorage 持久化 ──────────────────────────────────────────────────────
 
@@ -140,7 +140,7 @@ export function UploadPanel() {
         <div className="flex items-center gap-1.5">
           <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-300" />
           <span className="text-xs font-medium text-slate-400 group-hover:text-slate-300 transition-colors">
-            上傳資料
+            建立新表（分析用）
           </span>
           {uploadedTables.length > 0 && (
             <span className="text-[10px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded-full">
@@ -182,8 +182,8 @@ export function UploadPanel() {
                 <span className="text-[11px] text-slate-400 text-center leading-tight">
                   點擊或拖放 CSV / Excel
                 </span>
-                <span className="text-[10px] text-slate-600">
-                  支援多工作表 · 最大 10 MB
+                <span className="text-[10px] text-slate-600 text-center leading-tight">
+                  建立一張新表來分析 · 多工作表 · 最大 10 MB
                 </span>
               </>
             )}
@@ -248,6 +248,169 @@ export function UploadPanel() {
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 第二區塊：追加到現有表（與上面「建新表」是不同功能）*/}
+      <AppendSection />
+    </div>
+  )
+}
+
+// ── 子元件：追加到現有資料表 ──────────────────────────────────────────────────
+
+function AppendSection() {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [isExpanded, setIsExpanded] = useState(false)
+  const [tables, setTables] = useState<string[]>([])
+  const [target, setTarget] = useState('')
+  const [cols, setCols] = useState<TableColumnSpec[]>([])
+  const [state, setState] = useState<UploadState>('idle')
+  const [msg, setMsg] = useState('')
+  const [loadingTables, setLoadingTables] = useState(false)
+
+  // 展開時載入可選資料表
+  const loadTables = () => {
+    setLoadingTables(true)
+    fetch('/api/database/tables')
+      .then(r => r.json())
+      .then(d => setTables(d.tables || []))
+      .catch(() => {})
+      .finally(() => setLoadingTables(false))
+  }
+
+  const onToggle = () => {
+    const next = !isExpanded
+    setIsExpanded(next)
+    if (next && tables.length === 0) loadTables()
+  }
+
+  // 選表時載入欄位規格
+  const onSelectTable = async (t: string) => {
+    setTarget(t)
+    setCols([])
+    setState('idle')
+    setMsg('')
+    if (!t) return
+    try {
+      const info = await databaseApi.getTableColumns(t)
+      setCols(info.columns)
+    } catch {
+      /* 靜默 */
+    }
+  }
+
+  const onDownloadTemplate = async () => {
+    if (!target) return
+    try {
+      await databaseApi.downloadTemplate(target)
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '範本下載失敗')
+      setState('error')
+    }
+  }
+
+  const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !target) return
+    setState('uploading')
+    setMsg('')
+    try {
+      const res = await databaseApi.appendToTable(target, file)
+      setState('success')
+      setMsg(res.message)
+      // 重新載入欄位（筆數可能變，但這裡只刷新狀態）
+    } catch (err) {
+      setState('error')
+      setMsg(err instanceof Error ? err.message : '追加失敗')
+    }
+  }
+
+  const fillable = cols.filter(c => !c.is_auto)
+
+  return (
+    <div className="border-t border-slate-700/50 pt-3 mt-3">
+      <button onClick={onToggle} className="w-full flex items-center justify-between mb-2 group">
+        <div className="flex items-center gap-1.5">
+          <Plus className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-300" />
+          <span className="text-xs font-medium text-slate-400 group-hover:text-slate-300 transition-colors">
+            追加到現有表
+          </span>
+        </div>
+        {isExpanded ? <ChevronUp className="w-3 h-3 text-slate-500" /> : <ChevronDown className="w-3 h-3 text-slate-500" />}
+      </button>
+
+      {isExpanded && (
+        <div className="space-y-2">
+          <p className="text-[10px] text-slate-600 leading-tight">
+            把新資料「加進」既有表（不覆蓋）。先選表、下載範本、依格式填好再上傳。
+          </p>
+
+          {/* 選擇目標表 */}
+          <select
+            value={target}
+            onChange={(e) => onSelectTable(e.target.value)}
+            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          >
+            <option value="">{loadingTables ? '載入中…' : '選擇要追加的資料表'}</option>
+            {tables.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+
+          {target && (
+            <>
+              {/* 欄位格式說明 */}
+              {fillable.length > 0 && (
+                <div className="bg-slate-800/60 rounded-lg p-2 space-y-1">
+                  <p className="text-[10px] text-slate-500">需填欄位與格式：</p>
+                  {fillable.map(c => (
+                    <div key={c.name} className="text-[10px] leading-tight">
+                      <span className="font-mono text-slate-300">{c.name}</span>
+                      <span className="text-slate-500"> · {c.friendly_type}</span>
+                      {c.required
+                        ? <span className="text-amber-500"> · 必填</span>
+                        : <span className="text-slate-600"> · 選填</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 下載範本 */}
+              <button
+                onClick={onDownloadTemplate}
+                className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 border border-blue-500/30 rounded-lg transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                下載格式範本 (.xlsx)
+              </button>
+
+              {/* 上傳追加 */}
+              <button
+                onClick={() => state !== 'uploading' && fileRef.current?.click()}
+                disabled={state === 'uploading'}
+                className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg transition-colors"
+              >
+                {state === 'uploading'
+                  ? <><Loader2 className="w-3.5 h-3.5 animate-spin" />追加中…</>
+                  : <><Upload className="w-3.5 h-3.5" />上傳並追加</>}
+              </button>
+              <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={onFile} />
+            </>
+          )}
+
+          {/* 結果 */}
+          {state === 'success' && (
+            <div className="flex items-start gap-2 p-2 bg-green-500/10 border border-green-500/20 rounded-lg">
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-400 mt-0.5 shrink-0" />
+              <p className="text-[11px] text-green-400 leading-tight">{msg}</p>
+            </div>
+          )}
+          {state === 'error' && (
+            <div className="flex items-start gap-2 p-2 bg-red-500/10 border border-red-500/20 rounded-lg">
+              <XCircle className="w-3.5 h-3.5 text-red-400 mt-0.5 shrink-0" />
+              <p className="text-[11px] text-red-400 leading-tight">{msg}</p>
             </div>
           )}
         </div>

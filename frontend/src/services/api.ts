@@ -210,6 +210,61 @@ export const databaseApi = {
 
     return response.json()
   },
+
+  // 取得指定表的欄位規格（給「追加」UI 顯示格式說明）
+  getTableColumns: (table: string): Promise<TableColumnsInfo> => {
+    return request<TableColumnsInfo>(`/database/tables/${encodeURIComponent(table)}/columns`)
+  },
+
+  // 下載該表的上傳範本（.xlsx）→ 觸發瀏覽器下載
+  downloadTemplate: async (table: string): Promise<void> => {
+    const response = await fetch(`${API_BASE}/database/tables/${encodeURIComponent(table)}/template`)
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || '範本下載失敗')
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${table}_template.xlsx`
+    a.click()
+    URL.revokeObjectURL(url)
+  },
+
+  // 追加列到現有資料表（不覆蓋）
+  appendToTable: async (table: string, file: File): Promise<AppendResult> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await fetch(`${API_BASE}/database/tables/${encodeURIComponent(table)}/append`, {
+      method: 'POST',
+      body: formData,
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || '追加失敗')
+    }
+    return response.json()
+  },
+}
+
+// 欄位規格（追加功能用）
+export interface TableColumnSpec {
+  name: string
+  friendly_type: string
+  format_hint: string
+  required: boolean
+  is_auto: boolean
+}
+export interface TableColumnsInfo {
+  table: string
+  columns: TableColumnSpec[]
+  fillable_columns: string[]
+}
+export interface AppendResult {
+  table: string
+  appended_rows: number
+  message: string
 }
 
 /**
