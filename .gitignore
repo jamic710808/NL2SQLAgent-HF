@@ -19,7 +19,16 @@ ENV/
 # Data
 data/app.db
 data/*.db
+data/*.json
+backend/data/*.json
 logs/
+*.log
+
+# 機密設定（絕不進版控，金鑰應走環境變數 / 平台 Secret）
+**/llm_settings.json
+
+# Claude Code 工具
+.claude/
 
 # IDE
 .vscode/
