@@ -267,6 +267,118 @@ export interface AppendResult {
   message: string
 }
 
+// 模組 5：樣本訓練
+export interface SqlSample {
+  id: number
+  question: string
+  sql: string
+  query_type?: string | null
+  note?: string | null
+  hit_count: number
+  verified: boolean
+  created_at?: string | null
+}
+export interface SampleMatch {
+  id: number
+  question: string
+  sql: string
+  score: number
+}
+
+export const sampleApi = {
+  list: (limit = 100, offset = 0): Promise<{ total: number; samples: SqlSample[] }> =>
+    request(`/samples?limit=${limit}&offset=${offset}`),
+
+  create: (question: string, sql: string, query_type?: string, note?: string): Promise<SqlSample> =>
+    request('/samples', {
+      method: 'POST',
+      body: JSON.stringify({ question, sql, query_type, note }),
+    }),
+
+  remove: (id: number): Promise<{ deleted: number }> =>
+    request(`/samples/${id}`, { method: 'DELETE' }),
+
+  search: (q: string, topK = 3): Promise<{ query: string; matches: SampleMatch[] }> =>
+    request(`/samples/search?q=${encodeURIComponent(q)}&top_k=${topK}`),
+
+  downloadTemplate: async (): Promise<void> => {
+    const r = await fetch(`${API_BASE}/samples/template`)
+    if (!r.ok) throw new Error('範本下載失敗')
+    const blob = await r.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = 'samples_template.xlsx'; a.click()
+    URL.revokeObjectURL(url)
+  },
+
+  importFile: async (file: File): Promise<{ added: number; skipped: number; message: string }> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const r = await fetch(`${API_BASE}/samples/import`, { method: 'POST', body: fd })
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({ detail: r.statusText }))
+      throw new Error(e.detail || '匯入失敗')
+    }
+    return r.json()
+  },
+
+  exportFile: async (): Promise<void> => {
+    const r = await fetch(`${API_BASE}/samples/export`)
+    if (!r.ok) throw new Error('匯出失敗')
+    const blob = await r.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `sql_samples_${Date.now()}.xlsx`; a.click()
+    URL.revokeObjectURL(url)
+  },
+}
+
+// 模組 4 詞語映射 + 模組 2 語意治理
+export interface ValueMapping {
+  id: number
+  spoken_term: string
+  actual_value: string
+  table_name?: string | null
+  column_name?: string | null
+}
+export interface SchemaDesc {
+  id: number
+  table_name: string
+  column_name?: string | null
+  business_desc: string
+}
+
+export const semanticApi = {
+  // 詞語映射
+  listMappings: (): Promise<{ mappings: ValueMapping[] }> => request('/semantics/mappings'),
+  addMapping: (spoken_term: string, actual_value: string, table_name?: string, column_name?: string): Promise<ValueMapping> =>
+    request('/semantics/mappings', { method: 'POST', body: JSON.stringify({ spoken_term, actual_value, table_name, column_name }) }),
+  removeMapping: (id: number): Promise<{ deleted: number }> =>
+    request(`/semantics/mappings/${id}`, { method: 'DELETE' }),
+
+  // 語意治理
+  listDescriptions: (table_name?: string): Promise<{ descriptions: SchemaDesc[] }> =>
+    request(`/semantics/descriptions${table_name ? `?table_name=${encodeURIComponent(table_name)}` : ''}`),
+  upsertDescription: (table_name: string, business_desc: string, column_name?: string): Promise<SchemaDesc> =>
+    request('/semantics/descriptions', { method: 'POST', body: JSON.stringify({ table_name, business_desc, column_name }) }),
+  removeDescription: (id: number): Promise<{ deleted: number }> =>
+    request(`/semantics/descriptions/${id}`, { method: 'DELETE' }),
+
+  // 取某表欄位（下拉用）
+  tableColumns: (table: string): Promise<{ table: string; columns: string[] }> =>
+    request(`/semantics/table-columns/${encodeURIComponent(table)}`),
+}
+
+// 數據建模 ER model
+export interface ErColumn { name: string; type: string; primary_key: boolean; nullable: boolean }
+export interface ErTable { name: string; columns: ErColumn[] }
+export interface ErRelation { from: string; to: string; via: string; type: 'fk' | 'guess' }
+export interface ErModel { tables: ErTable[]; relations: ErRelation[] }
+
+export const erModelApi = {
+  get: (): Promise<ErModel> => request('/database/er-model'),
+}
+
 /**
  * Settings API
  */

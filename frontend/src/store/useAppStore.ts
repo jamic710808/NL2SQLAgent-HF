@@ -9,6 +9,11 @@ export interface UploadedTable {
   uploadedAt: string  // ISO timestamp
 }
 
+// 應用視圖：前台問數 vs 後台管理
+export type AppView = 'chat' | 'admin'
+// 管理後台分頁
+export type AdminTab = 'data' | 'samples' | 'semantics' | 'model' | 'graph'
+
 // 生成唯一 ID
 const generateId = () => Math.random().toString(36).substring(2, 15)
 
@@ -64,6 +69,12 @@ interface AppState {
   pinChart: (chart: PinnedChart) => void
   unpinChart: (id: string) => void
   isPinned: (chartTitle: string) => boolean
+
+  // 前台/後台 切換
+  appView: AppView
+  adminTab: AdminTab
+  setAppView: (view: AppView) => void
+  setAdminTab: (tab: AdminTab) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -77,6 +88,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   tableData: null,
   viewMode: 'chart',
   uploadedTables: [],
+  appView: 'chat',
+  adminTab: 'data',
   // Phase 3-B：從 localStorage 還原釘選圖表
   pinnedCharts: (() => {
     try {
@@ -280,4 +293,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // 用 get() 讀目前 state，避免 circular reference
     return get().pinnedCharts.some((c) => c.title === chartTitle)
   },
+
+  // 前台/後台 切換
+  setAppView: (view: AppView) => set({ appView: view }),
+  setAdminTab: (tab: AdminTab) => set({ adminTab: tab }),
 }))

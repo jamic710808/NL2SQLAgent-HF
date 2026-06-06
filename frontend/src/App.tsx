@@ -2,6 +2,8 @@ import { useEffect, useState, useRef, useCallback } from 'react'
 import { ChatSidebar } from './components/ChatSidebar'
 import { ChatArea } from './components/ChatArea'
 import { ChartPanel } from './components/ChartPanel'
+import { AdminLayout } from './components/Admin/AdminLayout'
+import { useAppStore } from './store/useAppStore'
 
 // localStorage 記住使用者調整的欄寬
 const LS_LEFT = 'layout_left_width'
@@ -16,6 +18,7 @@ const LEFT_MIN = 200, LEFT_MAX = 420
 const RIGHT_MIN = 320, RIGHT_MAX = 800
 
 function App() {
+  const appView = useAppStore((s) => s.appView)
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking')
   const [leftWidth, setLeftWidth] = useState(() => loadWidth(LS_LEFT, 256))
   const [chartPanelWidth, setChartPanelWidth] = useState(() => loadWidth(LS_RIGHT, 450))
@@ -81,6 +84,11 @@ function App() {
     const interval = setInterval(checkBackend, 30000)
     return () => clearInterval(interval)
   }, [])
+
+  // 後台管理模式：全屏管理介面
+  if (appView === 'admin') {
+    return <AdminLayout />
+  }
 
   return (
     <div className="h-screen flex bg-slate-900 text-white overflow-hidden">

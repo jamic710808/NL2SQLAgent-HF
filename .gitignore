@@ -30,6 +30,9 @@ logs/
 # Claude Code 工具
 .claude/
 
+# 升級規劃資料（PDF、截圖、設計文件，不進產品版控）
+升級/
+
 # IDE
 .vscode/
 .idea/

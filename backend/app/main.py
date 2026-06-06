@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.api import chat, session, database, settings as api_settings
+from app.api import chat, session, database, settings as api_settings, samples, semantics
 from app.db.connection import get_sql_database, migrate_settings_out_of_app_db
 
 settings = get_settings()
@@ -91,6 +91,8 @@ app.include_router(session.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(database.router, prefix="/api")
 app.include_router(api_settings.router, prefix="/api")
+app.include_router(samples.router, prefix="/api")
+app.include_router(semantics.router, prefix="/api")
 
 
 @app.get("/health")

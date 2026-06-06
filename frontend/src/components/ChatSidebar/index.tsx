@@ -1,11 +1,12 @@
-import { Plus, Database, Loader2, RefreshCw, Settings } from 'lucide-react'
+import { Plus, Database, Loader2, RefreshCw, Settings, LayoutDashboard } from 'lucide-react'
 import { useState } from 'react'
 import { useSession } from '../../hooks/useSession'
+import { useAppStore } from '../../store/useAppStore'
 import { SessionItem } from './SessionItem'
 import { SettingsModal } from '../SettingsModal'
-import { UploadPanel } from './UploadPanel'
 
 export function ChatSidebar() {
+  const setAppView = useAppStore((s) => s.setAppView)
   const {
     sessions,
     currentSessionId,
@@ -99,11 +100,16 @@ export function ChatSidebar() {
         )}
       </div>
 
-      {/* 上傳資料面板 */}
-      <UploadPanel />
-
       {/* 底部信息 */}
       <div className="p-3 border-t border-slate-700/50 space-y-2">
+        {/* 管理後台入口 */}
+        <button
+          onClick={() => setAppView('admin')}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm text-blue-300 hover:text-white bg-blue-600/10 hover:bg-blue-600/20 rounded-lg transition-colors border border-blue-600/30"
+        >
+          <LayoutDashboard className="w-4 h-4" />
+          管理後台
+        </button>
         <button
           onClick={() => setIsSettingsOpen(true)}
           className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors border border-slate-700/50"

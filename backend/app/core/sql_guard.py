@@ -20,6 +20,9 @@ _SENSITIVE_TABLES = {
     "chat_sessions",     # 對話 session
     "chat_messages",     # 對話內容
     "alembic_version",   # migration 版本
+    "sql_samples",       # few-shot 範例庫（模組5），平台後台資料，非業務表
+    "value_mappings",    # 詞語映射（模組4），平台後台資料
+    "schema_semantics",  # 語意治理（模組2），平台後台資料
 }
 
 

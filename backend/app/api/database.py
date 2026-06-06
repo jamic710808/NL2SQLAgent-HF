@@ -115,6 +115,258 @@ async def list_tables():
     return {"tables": public_tables}
 
 
+@router.get("/user-tables")
+async def list_user_tables():
+    """
+    模組1：列出使用者業務表的詳細資訊（表名、筆數、欄位數、是否為上傳表）。
+    供「表管理」UI 顯示。系統/後台表已由 get_usable_table_names 排除。
+    """
+    from app.db.connection import get_engine, _AGENT_IGNORE_TABLES
+    from sqlalchemy import inspect as sa_inspect, text as sa_text
+
+    # 用 inspector 直接列表（不經 SQLDatabase 的 lru_cache，確保即時反映新建/刪除的表）
+    engine = get_engine()
+    insp = sa_inspect(engine)
+    names = [
+        t for t in insp.get_table_names()
+        if not t.startswith("chat_") and t not in _AGENT_IGNORE_TABLES
+    ]
+    result = []
+    with engine.connect() as conn:
+        for name in names:
+            try:
+                cols = insp.get_columns(name)
+                # 表名來自 inspector，非使用者輸入，但仍用 quoted identifier 保險
+                row_count = conn.execute(sa_text(f'SELECT COUNT(*) FROM "{name}"')).scalar()
+            except Exception:
+                cols, row_count = [], None
+            result.append({
+                "name": name,
+                "row_count": row_count,
+                "column_count": len(cols),
+                "columns": [c["name"] for c in cols],
+                "is_upload": name.startswith("upload_"),
+            })
+    return {"tables": result}
+
+
+@router.delete("/tables/{table_name}")
+async def delete_table(table_name: str):
+    """
+    模組1：刪除使用者上傳的資料表（破壞性操作，嚴格限制）。
+
+    安全限制：
+    - 只允許刪除 upload_ 前綴的表（使用者上傳的）
+    - 範例表（sales/employees）、系統/後台表一律拒絕
+    - 表名嚴格驗證（只允許英數底線），防 SQL injection
+    - 用 quoted identifier 執行 DROP
+    """
+    from app.db.connection import get_engine, _AGENT_IGNORE_TABLES, refresh_sql_database
+    from sqlalchemy import inspect as sa_inspect, text as sa_text
+
+    # 1. 表名格式驗證（防 injection）
+    if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', table_name):
+        raise HTTPException(status_code=400, detail="無效的資料表名稱")
+
+    # 2. 只允許刪 upload_ 前綴
+    if not table_name.startswith("upload_"):
+        raise HTTPException(status_code=403, detail="僅允許刪除上傳的資料表（upload_ 開頭）")
+
+    # 3. 系統/後台表雙重保險
+    if table_name in _AGENT_IGNORE_TABLES or table_name.startswith("chat_"):
+        raise HTTPException(status_code=403, detail="系統表不可刪除")
+
+    # 4. 確認存在
+    engine = get_engine()
+    if table_name not in set(sa_inspect(engine).get_table_names()):
+        raise HTTPException(status_code=404, detail=f"找不到資料表「{table_name}」")
+
+    # 5. 執行 DROP（表名已通過嚴格驗證 + quoted）
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa_text(f'DROP TABLE "{table_name}"'))
+        refresh_sql_database()
+        # 同步清掉該表的語意設定（避免殘留）
+        try:
+            from app.core import semantic_store as sem
+            for s in sem.list_semantics(table_name=table_name):
+                sem.delete_semantic(s["id"])
+        except Exception:
+            pass
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"刪除失敗：{e}")
+
+    return {"deleted": table_name}
+
+
+@router.get("/graph")
+async def get_schema_graph():
+    """
+    模組3：知識圖譜 — 回傳資料表/欄位的節點與關聯邊，供前端 ECharts force graph 繪製。
+
+    節點：
+    - 表節點（category=table）
+    - 欄位節點（category=column）
+    邊：
+    - 表→欄位（屬於）
+    - 外鍵關聯（FK，明確）
+    - 同名欄位推測關聯（heuristic：不同表有同名欄位，且看起來像 id/key）
+
+    只涵蓋使用者業務表（排除系統/後台表）。
+    """
+    from app.db.connection import get_engine, _AGENT_IGNORE_TABLES
+    from sqlalchemy import inspect as sa_inspect
+
+    engine = get_engine()
+    insp = sa_inspect(engine)
+    tables = [
+        t for t in insp.get_table_names()
+        if not t.startswith("chat_") and t not in _AGENT_IGNORE_TABLES
+    ]
+
+    nodes = []
+    links = []
+    # 收集 欄位名 → [表] 的對應（用於同名欄位關聯推測）
+    col_to_tables: dict[str, list[str]] = {}
+
+    for tbl in tables:
+        nodes.append({"id": f"t:{tbl}", "name": tbl, "category": "table"})
+        try:
+            cols = insp.get_columns(tbl)
+        except Exception:
+            cols = []
+        for c in cols:
+            col_id = f"c:{tbl}.{c['name']}"
+            nodes.append({"id": col_id, "name": c["name"], "category": "column", "table": tbl})
+            links.append({"source": f"t:{tbl}", "target": col_id, "type": "has"})
+            col_to_tables.setdefault(c["name"].lower(), []).append(tbl)
+
+        # 明確外鍵
+        try:
+            for fk in insp.get_foreign_keys(tbl):
+                ref_tbl = fk.get("referred_table")
+                if ref_tbl and ref_tbl in tables:
+                    links.append({"source": f"t:{tbl}", "target": f"t:{ref_tbl}", "type": "fk"})
+        except Exception:
+            pass
+
+    # 同名欄位推測關聯（只挑像 key 的欄位：id/_id/code/key 結尾，且出現在 ≥2 表）
+    def looks_like_key(name: str) -> bool:
+        n = name.lower()
+        return n == "id" or n.endswith("_id") or n.endswith("id") or n.endswith("code") or n.endswith("key")
+
+    seen_pairs = set()
+    for col, tbls in col_to_tables.items():
+        if len(tbls) >= 2 and looks_like_key(col):
+            for i in range(len(tbls)):
+                for j in range(i + 1, len(tbls)):
+                    pair = tuple(sorted((tbls[i], tbls[j])))
+                    if pair not in seen_pairs:
+                        seen_pairs.add(pair)
+                        links.append({"source": f"t:{pair[0]}", "target": f"t:{pair[1]}",
+                                      "type": "guess", "via": col})
+
+    return {
+        "nodes": nodes,
+        "links": links,
+        "table_count": len(tables),
+    }
+
+
+def _simplify_type(sa_type: str) -> str:
+    """SQLAlchemy 型別字串 → 簡短顯示（VARCHAR(255) → VARCHAR，DOUBLE PRECISION → FLOAT）"""
+    s = sa_type.upper()
+    if "INT" in s:
+        return "INTEGER"
+    if any(k in s for k in ("REAL", "FLOAT", "DOUBLE", "NUMERIC", "DECIMAL")):
+        return "FLOAT"
+    if any(k in s for k in ("CHAR", "TEXT", "CLOB", "STRING")):
+        return "TEXT"
+    if "TIMESTAMP" in s or "DATETIME" in s:
+        return "DATETIME"
+    if "DATE" in s:
+        return "DATE"
+    if "BOOL" in s:
+        return "BOOL"
+    return s.split("(")[0].strip()
+
+
+@router.get("/er-model")
+async def get_er_model():
+    """
+    數據建模（模組3 ER 卡片圖）：回傳每張使用者表的完整結構 + 表間關聯，
+    供前端繪製 ER 卡片圖（表卡片 + 欄位 + 主鍵 + 關聯線）。
+
+    結構：
+    {
+      "tables": [{"name", "columns": [{"name","type","primary_key","nullable"}]}],
+      "relations": [{"from","to","via","type":"fk"|"guess"}]
+    }
+    """
+    from app.db.connection import get_engine, _AGENT_IGNORE_TABLES
+    from sqlalchemy import inspect as sa_inspect
+
+    engine = get_engine()
+    insp = sa_inspect(engine)
+    table_names = [
+        t for t in insp.get_table_names()
+        if not t.startswith("chat_") and t not in _AGENT_IGNORE_TABLES
+    ]
+
+    tables = []
+    col_to_tables: dict[str, list[str]] = {}
+    relations = []
+
+    for tbl in table_names:
+        try:
+            cols = insp.get_columns(tbl)
+            pk_cols = set(insp.get_pk_constraint(tbl).get("constrained_columns") or [])
+        except Exception:
+            cols, pk_cols = [], set()
+
+        col_list = []
+        for c in cols:
+            name = c["name"]
+            col_list.append({
+                "name": name,
+                "type": _simplify_type(str(c["type"])),
+                "primary_key": name in pk_cols,
+                "nullable": bool(c.get("nullable", True)),
+            })
+            col_to_tables.setdefault(name.lower(), []).append(tbl)
+        tables.append({"name": tbl, "columns": col_list})
+
+        # 明確外鍵
+        try:
+            for fk in insp.get_foreign_keys(tbl):
+                ref = fk.get("referred_table")
+                cols_fk = fk.get("constrained_columns") or []
+                if ref and ref in table_names:
+                    relations.append({
+                        "from": tbl, "to": ref,
+                        "via": cols_fk[0] if cols_fk else "", "type": "fk",
+                    })
+        except Exception:
+            pass
+
+    # 同名 key 欄位推測關聯
+    def looks_like_key(n: str) -> bool:
+        n = n.lower()
+        return n == "id" or n.endswith("_id") or n.endswith("id") or n.endswith("code") or n.endswith("key")
+
+    seen = set()
+    for col, tbls in col_to_tables.items():
+        if len(tbls) >= 2 and looks_like_key(col):
+            for i in range(len(tbls)):
+                for j in range(i + 1, len(tbls)):
+                    pair = tuple(sorted((tbls[i], tbls[j])))
+                    if pair not in seen:
+                        seen.add(pair)
+                        relations.append({"from": pair[0], "to": pair[1], "via": col, "type": "guess"})
+
+    return {"tables": tables, "relations": relations}
+
+
 @router.get("/tables/{table_name}")
 async def get_table_info(table_name: str):
     """獲取指定資料表的結構與範例資料"""

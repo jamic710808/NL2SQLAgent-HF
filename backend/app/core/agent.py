@@ -93,6 +93,7 @@ class SQLAgent:
         # 若索引已建立，用問題語意選出最相關的 top-3 表，注入 system prompt。
         # 失敗時靜默回傳 []，不影響主流程（Agent 仍可查詢完整 schema）。
         system_content = self.system_prompt
+        relevant_tables: list[str] = []
         if schema_index.is_built:
             relevant_tables = await schema_index.query_async(user_input, top_k=3)
             if relevant_tables:
@@ -102,6 +103,37 @@ class SQLAgent:
                     f"請優先從這些表開始分析，必要時再查其他表。"
                 )
                 system_content = self.system_prompt + hint
+
+        # ── 模組 5：few-shot 範例注入 ─────────────────────────────────────
+        # 檢索與問題相似的「問題→SQL」範例，注入 system prompt 提升 SQL 正確率。
+        # 安全：範例內容是平台後台資料（非使用者可隨意竄改），且只當「參考」注入，
+        #       Agent 仍會自行查 schema 驗證；無相似範例時回傳空字串，不影響原流程。
+        try:
+            from app.core.sample_store import build_fewshot_block
+            fewshot = build_fewshot_block(user_input, top_k=3)
+            if fewshot:
+                system_content = system_content + "\n\n" + fewshot
+        except Exception as e:
+            print(f"[FewShot] 注入失敗（不影響主流程）：{e}")
+
+        # ── 模組 4：詞語映射 + 模組 2：語意治理注入 ───────────────────────
+        # 詞語映射：依問題命中口語詞，提示對應的實際欄位值（「完成」→ completed）
+        # 語意治理：注入相關表的業務描述（讓 LLM 看懂縮寫欄位）
+        # 兩者皆為後台資料，失敗靜默；無資料回空字串不影響原流程。
+        try:
+            from app.core.semantic_store import build_mapping_hint, build_semantics_hint
+            mapping_hint = build_mapping_hint(user_input)
+            if mapping_hint:
+                system_content = system_content + "\n\n" + mapping_hint
+
+            # 語意描述：優先用語意索引選出的相關表；沒有就用全部使用者表
+            # （build_semantics_hint 只回傳「有設描述」的表，傳全部也不會灌爆）
+            target_tables = relevant_tables or self.db.get_usable_table_names()
+            semantics_hint = build_semantics_hint(target_tables)
+            if semantics_hint:
+                system_content = system_content + "\n\n" + semantics_hint
+        except Exception as e:
+            print(f"[Semantics] 注入失敗（不影響主流程）：{e}")
 
         messages: list[BaseMessage] = [
             SystemMessage(content=system_content),

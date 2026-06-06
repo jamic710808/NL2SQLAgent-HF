@@ -69,6 +69,47 @@ app_settings_table = Table(
     Column('value', String, nullable=False),
 )
 
+# 模組 5：樣本訓練 — few-shot SQL 範例庫
+# 存在主庫（metadata → app.db / Postgres），但必須加進 _AGENT_IGNORE_TABLES，
+# 否則 Agent 會把它當業務資料表查詢。它是平台後台資料，非機密，不需隔離到 settings.db。
+sql_samples_table = Table(
+    'sql_samples', metadata,
+    Column('id', Integer, primary_key=True, autoincrement=True),
+    Column('question', String, nullable=False),     # 自然語言問題
+    Column('sql', String, nullable=False),           # 對應正確 SQL
+    Column('query_type', String, nullable=True),     # 統計/趨勢/明細/比較（選填）
+    Column('note', String, nullable=True),           # 推薦理由/備註（選填）
+    Column('embedding', String, nullable=True),      # 5b 預留：問題向量（JSON 字串）
+    Column('hit_count', Integer, server_default='0'),# 被採用次數
+    Column('verified', Integer, server_default='0'), # 是否人工驗證（0/1）
+    Column('created_at', DateTime, server_default=func.now()),
+    Column('updated_at', DateTime, server_default=func.now(), onupdate=func.now()),
+)
+
+# 模組 4：詞語映射 — 口語詞 → 實際欄位值（「完成」→ 'completed'）
+# 平台後台資料，同樣加進 ignore，不可被 Agent 當業務表查。
+value_mappings_table = Table(
+    'value_mappings', metadata,
+    Column('id', Integer, primary_key=True, autoincrement=True),
+    Column('table_name', String, nullable=True),     # 適用表（空=全域）
+    Column('column_name', String, nullable=True),    # 適用欄位（空=不限）
+    Column('spoken_term', String, nullable=False),   # 口語詞：「完成」「華東」
+    Column('actual_value', String, nullable=False),  # 實際值：completed / EC
+    Column('created_at', DateTime, server_default=func.now()),
+)
+
+# 模組 2：語意治理 — 表/欄位的業務語意描述（讓 LLM 看懂縮寫欄位）
+# column_name 為空 → 整張表的描述；否則為該欄位描述。
+schema_semantics_table = Table(
+    'schema_semantics', metadata,
+    Column('id', Integer, primary_key=True, autoincrement=True),
+    Column('table_name', String, nullable=False),    # 哪張表
+    Column('column_name', String, nullable=True),    # 哪個欄位（空=整表描述）
+    Column('business_desc', String, nullable=False), # 業務描述：「客戶等級，1=一般 2=VIP」
+    Column('created_at', DateTime, server_default=func.now()),
+    Column('updated_at', DateTime, server_default=func.now(), onupdate=func.now()),
+)
+
 def get_engine():
     settings = get_settings()
     db_url = settings.database_url
@@ -199,7 +240,29 @@ def migrate_settings_out_of_app_db() -> None:
 # app_settings 內含 LLM API key 明文（JSON），若不過濾，Agent 的 sql_db_query
 # 工具可被使用者或 prompt injection 誘導 SELECT 出金鑰 → 金鑰外洩。
 # chat_* 是對話紀錄，alembic_version 是 migration 版本表，都與資料分析無關。
-_AGENT_IGNORE_TABLES = ["app_settings", "chat_sessions", "chat_messages", "alembic_version"]
+# sql_samples/value_mappings/schema_semantics 是平台後台資料（模組5/4/2），不可被 Agent 當業務表查。
+_AGENT_IGNORE_TABLES = [
+    "app_settings", "chat_sessions", "chat_messages", "alembic_version",
+    "sql_samples", "value_mappings", "schema_semantics",
+]
+
+
+def _ensure_platform_tables(engine):
+    """
+    確保平台後台表存在（idempotent）。
+    必要性：既有資料庫（sales 已存在）不會跑 init_sample_database，
+    這些新表需單獨建立。checkfirst=True 對已存在的表是 no-op。
+    """
+    for tbl in (sql_samples_table, value_mappings_table, schema_semantics_table):
+        try:
+            tbl.create(engine, checkfirst=True)
+        except Exception as e:
+            print(f"[PlatformTables] ensure {tbl.name} failed: {e}")
+
+
+# 向下相容別名（sample_store.py 仍 import 舊名）
+def _ensure_sql_samples_table(engine):
+    _ensure_platform_tables(engine)
 
 
 @lru_cache
@@ -212,6 +275,10 @@ def get_sql_database() -> SQLDatabase:
         init_sample_database(engine)
         # init 後重新取得表清單
         inspector = inspect(engine)
+
+    # 確保平台後台表存在（few-shot 範例、詞語映射、語意治理；既有 DB 也補建）
+    _ensure_platform_tables(engine)
+    inspector = inspect(engine)
 
     # 只 ignore 實際存在的表（SQLDatabase 對不存在的 ignore_tables 會拋 ValueError）
     existing_tables = set(inspector.get_table_names())
